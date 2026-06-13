@@ -2,9 +2,18 @@ import discord
 from discord.ext import commands
 import os
 import asyncio
+import traceback
+import datetime
+import requests
+
+# Required environment variables:
+#   DISCORD_BOT_TOKEN    — your bot token
+#   STAFF_LOG_CHANNEL_ID — channel ID for staff application logs
+#   CRASH_WEBHOOK_URL    — Discord webhook URL for crash alerts
 
 TOKEN = os.getenv("DISCORD_BOT_TOKEN")
 STAFF_LOG_CHANNEL_ID = int(os.getenv("STAFF_LOG_CHANNEL_ID", "0"))
+CRASH_WEBHOOK_URL = os.getenv("CRASH_WEBHOOK_URL")
 
 STAFF_TEAM_ROLE_ID = 1502699119381188820
 BRONZE_ROLE_ID = 1502346041582686320
@@ -180,4 +189,53 @@ class ApplicationView(discord.ui.View):
             child.disabled = True
         await interaction.message.edit(view=self)
 
-bot.run(TOKEN)
+try:
+    bot.run(TOKEN)
+except Exception as exc:
+    if CRASH_WEBHOOK_URL:
+        tb = traceback.format_exc()
+        timestamp = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+
+        # Truncate traceback to fit within Discord's 4096-char embed description limit
+        max_tb_len = 3800
+        if len(tb) > max_tb_len:
+            tb = tb[:max_tb_len] + "\n... (truncated)"
+
+        payload = {
+            "embeds": [
+                {
+                    "title": "🚨 Bot Crash Detected",
+                    "color": 0xE74C3C,  # red
+                    "fields": [
+                        {
+                            "name": "Error Type",
+                            "value": type(exc).__name__,
+                            "inline": True,
+                        },
+                        {
+                            "name": "Timestamp",
+                            "value": timestamp,
+                            "inline": True,
+                        },
+                        {
+                            "name": "Message",
+                            "value": str(exc) or "*(no message)*",
+                            "inline": False,
+                        },
+                        {
+                            "name": "Traceback",
+                            "value": f"```py\n{tb}\n```",
+                            "inline": False,
+                        },
+                    ],
+                    "footer": {"text": "Railway will attempt to restart the bot automatically."},
+                }
+            ]
+        }
+
+        try:
+            requests.post(CRASH_WEBHOOK_URL, json=payload, timeout=10)
+        except Exception:
+            pass  # Don't let a webhook failure mask the original crash
+
+    raise
