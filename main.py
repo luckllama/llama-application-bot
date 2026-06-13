@@ -46,18 +46,18 @@ async def on_guild_channel_create(channel):
 async def on_reaction_add(reaction, user):
     if user.bot:
         return
-    channel = [reaction.me](https://reaction.me)ssage.channel
+    channel = reaction.message.channel
     if not isinstance(channel, discord.TextChannel):
         return
     if not channel.name.startswith("ticket-"):
         return
-    if [reaction.me](https://reaction.me)ssage.author != bot.user:
+    if reaction.message.author != bot.user:
         return
     if str(reaction.emoji) == "✅":
-        await [reaction.me](https://reaction.me)ssage.delete()
+        await reaction.message.delete()
         await start_application(channel, user)
     elif str(reaction.emoji) == "❌":
-        await [reaction.me](https://reaction.me)ssage.delete()
+        await reaction.message.delete()
         await channel.send(
             "🦙 Got it! A staff member will be with you shortly.\n"
             "If you were hoping to **rank up to Moderator**, note that moderator is not applied for — "
@@ -68,7 +68,7 @@ async def start_application(channel, user):
     active_applications[channel.id] = {"user_id": user.id, "answers": []}
     await channel.send(
         f"📋 **Staff Application — Llama Staff Team**\n\n"
-        f"Hey {[user.me](https://user.me)ntion}! I'll walk you through the application.\n"
+        f"Hey {user.mention}! I'll walk you through the application.\n"
         f"Please answer each question in this channel. Take your time! 🦙\n\n"
         f"**Question 1/{len(APPLICATION_QUESTIONS)}:**\n{APPLICATION_QUESTIONS[0]}"
     )
@@ -103,7 +103,7 @@ async def on_message(message):
 
 async def finish_application(channel, user, answers):
     await channel.send(
-        f"🎉 **Application complete, {[user.me](https://user.me)ntion}!**\n\n"
+        f"🎉 **Application complete, {user.mention}!**\n"
         f"Your application has been sent to the staff team for review. "
         f"You'll be notified here once a decision has been made. Hang tight! 🦙"
     )
@@ -114,7 +114,7 @@ async def finish_application(channel, user, answers):
     embed = discord.Embed(
         title="📋 New Staff Application",
         color=discord.Color.gold(),
-        description=f"**Applicant:** {[user.me](https://user.me)ntion} (`{user}`)\n**Ticket Channel:** {[channel.me](https://channel.me)ntion}"
+        description=f"**Applicant:** {user.mention} (`{user}`)\n**Ticket Channel:** {channel.mention}"
     )
     for i, (question, answer) in enumerate(zip(APPLICATION_QUESTIONS, answers)):
         clean_q = question.split(" ", 1)[1] if question[0] in "📛🎂🕐📋💬🚨🤝➕" else question
@@ -141,17 +141,17 @@ class ApplicationView(discord.ui.View):
         roles_added = []
         if staff_role:
             await member.add_roles(staff_role)
-            roles_[added.app](https://added.app)end(staff_role.name)
+            roles_added.append(staff_role.name)
         if bronze_role:
             await member.add_roles(bronze_role)
-            roles_[added.app](https://added.app)end(bronze_role.name)
+            roles_added.append(bronze_role.name)
         await interaction.response.send_message(
-            f"✅ **Approved!** Gave {[member.me](https://member.me)ntion} the roles: {', '.join(roles_added)}",
+            f"✅ **Approved!** Gave {member.mention} the roles: {', '.join(roles_added)}",
             ephemeral=False
         )
         try:
             await self.ticket_channel.send(
-                f"🎉 {[member.me](https://member.me)ntion} **Congratulations!** Your staff application has been **approved**.\n"
+                f"🎉 {member.mention} **Congratulations!** Your staff application has been **approved**.\n"
                 f"You've been given the **Llama Staff Team** and **Llama Staff | Bronze tier 🥉** roles.\n"
                 f"Welcome to the team! 🦙"
             )
@@ -159,7 +159,7 @@ class ApplicationView(discord.ui.View):
             pass
         for child in self.children:
             child.disabled = True
-        await [interaction.me](https://interaction.me)ssage.edit(view=self)
+        await interaction.message.edit(view=self)
 
     @discord.ui.button(label="❌ Deny", style=discord.ButtonStyle.danger)
     async def deny(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -171,13 +171,13 @@ class ApplicationView(discord.ui.View):
         )
         try:
             await self.ticket_channel.send(
-                f"😔 {[member.me](https://member.me)ntion if member else '<applicant>'} Unfortunately, your staff application has been **denied** at this time.\n"
+                f"😔 {member.mention if member else '<applicant>'} Unfortunately, your staff application has been **denied** at this time.\n"
                 f"Don't be discouraged — you're welcome to apply again in the future! 🦙"
             )
         except Exception:
             pass
         for child in self.children:
             child.disabled = True
-        await [interaction.me](https://interaction.me)ssage.edit(view=self)
+        await interaction.message.edit(view=self)
 
 bot.run(TOKEN)
