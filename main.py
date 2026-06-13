@@ -2,15 +2,83 @@ import discord
 from discord.ext import commands
 import os
 import asyncio
+import traceback
+import sys
+import datetime
 
 TOKEN = os.getenv("DISCORD_BOT_TOKEN")
 STAFF_LOG_CHANNEL_ID = int(os.getenv("STAFF_LOG_CHANNEL_ID", "0"))
+ERROR_LOG_CHANNEL_ID = int(os.getenv("ERROR_LOG_CHANNEL_ID", "0"))
 
 STAFF_TEAM_ROLE_ID = 1502699119381188820
 BRONZE_ROLE_ID = 1502346041582686320
 
 intents = discord.Intents.all()
 bot = commands.Bot(command_prefix="!", intents=intents)
+
+# ---------------------------------------------------------------------------
+# Error logging helpers
+# ---------------------------------------------------------------------------
+
+async def send_error_embed(title: str, error: BaseException, extra: str = "") -> None:
+    """Send a formatted error embed to ERROR_LOG_CHANNEL_ID. Never raises."""
+    if not ERROR_LOG_CHANNEL_ID:
+        return
+    try:
+        channel = bot.get_channel(ERROR_LOG_CHANNEL_ID)
+        if channel is None:
+            # Channel not in cache yet — try fetching it
+            channel = await bot.fetch_channel(ERROR_LOG_CHANNEL_ID)
+
+        tb = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+        # Discord embed field values are capped at 1024 chars
+        if len(tb) > 1024:
+            tb = tb[-1021:] + "..."
+
+        embed = discord.Embed(
+            title=f"🚨 {title}",
+            color=discord.Color.red(),
+            timestamp=datetime.datetime.now(datetime.timezone.utc),
+        )
+        embed.add_field(name="Error", value=f"```{type(error).__name__}: {error}```", inline=False)
+        embed.add_field(name="Traceback", value=f"```py\n{tb}```", inline=False)
+        if extra:
+            embed.add_field(name="Context", value=extra[:1024], inline=False)
+        embed.set_footer(text="Llama Bot • Error Logger")
+
+        await channel.send(embed=embed)
+    except Exception:
+        # Last-resort: print to stdout so Railway captures it in logs
+        traceback.print_exc()
+
+
+def _install_global_exception_hook() -> None:
+    """Install a sys.excepthook that forwards unhandled exceptions to Discord."""
+    original_hook = sys.excepthook
+
+    def handle_exception(exc_type, exc_value, exc_tb):
+        # Don't swallow KeyboardInterrupt
+        if issubclass(exc_type, KeyboardInterrupt):
+            original_hook(exc_type, exc_value, exc_tb)
+            return
+        # Log to stderr as normal
+        original_hook(exc_type, exc_value, exc_tb)
+        # Schedule the Discord notification on the running event loop
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                loop.create_task(
+                    send_error_embed("Unhandled Exception", exc_value)
+                )
+        except Exception:
+            pass
+
+    sys.excepthook = handle_exception
+
+
+_install_global_exception_hook()
+
+# ---------------------------------------------------------------------------
 
 active_applications = {}
 
@@ -28,6 +96,46 @@ APPLICATION_QUESTIONS = [
 @bot.event
 async def on_ready():
     print(f"🦙 Llama Application Bot online as {bot.user}")
+    if not ERROR_LOG_CHANNEL_ID:
+        print("⚠️  ERROR_LOG_CHANNEL_ID is not set — error logging to Discord is disabled.")
+
+
+@bot.event
+async def on_error(event: str, *args, **kwargs) -> None:
+    """Catch errors raised inside any event listener and forward them to Discord."""
+    exc_type, exc_value, exc_tb = sys.exc_info()
+    if exc_value is None:
+        return
+    print(f"[on_error] Unhandled exception in event '{event}':", file=sys.stderr)
+    traceback.print_exc()
+    await send_error_embed(
+        f"Event Error: {event}",
+        exc_value,
+        extra=f"Event: `{event}`",
+    )
+
+
+@bot.event
+async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
+    """Catch unhandled command errors and forward them to Discord."""
+    # Unwrap the original exception if it was wrapped by discord.py
+    original = getattr(error, "original", error)
+
+    # Silently ignore user-facing errors that don't need crash reporting
+    if isinstance(error, (commands.CommandNotFound, commands.MissingPermissions,
+                          commands.MissingRequiredArgument, commands.BadArgument)):
+        return
+
+    print(f"[on_command_error] Unhandled command error in '{ctx.command}':", file=sys.stderr)
+    traceback.print_exception(type(original), original, original.__traceback__)
+
+    extra = (
+        f"Command: `{ctx.command}`\n"
+        f"Invoked by: {ctx.author} (`{ctx.author.id}`)\n"
+        f"Channel: {ctx.channel} (`{ctx.channel.id}`)"
+    )
+    await send_error_embed("Command Error", original, extra=extra)
+
 
 @bot.event
 async def on_guild_channel_create(channel):
